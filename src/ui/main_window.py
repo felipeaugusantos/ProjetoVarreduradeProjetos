@@ -1,9 +1,9 @@
 from typing import List, Optional
 
-from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QFont
-from PyQt5.QtWidgets import (
-    QAction, QApplication, QFileDialog, QHBoxLayout, QHeaderView,
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
     QStatusBar, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -21,12 +21,10 @@ from ..version_reader import normalize_version
 
 SCAN_INTERVAL_MS = 5 * 60 * 1000   # 5 minutes
 
-# Column indices
 COL_PASTA = 0
 COL_STATUS = 1
 COL_FV_EXP = 2
 COL_PV_EXP = 3
-# Exe columns start at 4; two columns per exe (FV, PV)
 COL_EXE_START = 4
 COL_FECH_LOCAL = COL_EXE_START + len(ESSENTIAL_EXES) * 2
 COL_FECH_CLOUD = COL_FECH_LOCAL + 1
@@ -34,7 +32,6 @@ COL_COPY_LOCAL = COL_FECH_CLOUD + 1
 COL_COPY_CLOUD = COL_COPY_LOCAL + 1
 TOTAL_COLS = COL_COPY_CLOUD + 1
 
-# Exe short names for column headers
 _EXE_LABELS = ["Autcom", "AutcomTinta", "libAutban", "libAuttin"]
 
 HEADER_LABELS = (
@@ -43,13 +40,11 @@ HEADER_LABELS = (
     + ["Fech.\nLocal", "Fech.\nCloud", "Copiar\nLocal", "Copiar\nCloud"]
 )
 
-# Colors
 C_OK = QColor(180, 235, 180)
 C_NOK = QColor(255, 190, 190)
 C_MISSING = QColor(220, 220, 220)
 C_ZIPPED = QColor(255, 230, 160)
 
-# EXE → (fv_col, pv_col)
 _EXE_COLS = {
     exe: (COL_EXE_START + i * 2, COL_EXE_START + i * 2 + 1)
     for i, exe in enumerate(ESSENTIAL_EXES)
@@ -61,7 +56,7 @@ _EXE_COLS = {
 # ---------------------------------------------------------------------------
 
 class ScanWorker(QThread):
-    done = pyqtSignal(list)
+    done = Signal(list)
 
     def __init__(self, base_dir: str):
         super().__init__()
@@ -134,10 +129,12 @@ class MainWindow(QMainWindow):
         self._table.setHorizontalHeaderLabels(HEADER_LABELS)
         self._table.verticalHeader().setVisible(False)
         self._table.setAlternatingRowColors(True)
-        self._table.setSelectionBehavior(QTableWidget.SelectRows)
-        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._table.horizontalHeader().setDefaultSectionSize(100)
-        self._table.horizontalHeader().setSectionResizeMode(COL_PASTA, QHeaderView.ResizeToContents)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.horizontalHeader().setDefaultSectionSize(110)
+        self._table.horizontalHeader().setSectionResizeMode(
+            COL_PASTA, QHeaderView.ResizeMode.ResizeToContents
+        )
 
         vbox.addWidget(self._table)
 
@@ -179,7 +176,7 @@ class MainWindow(QMainWindow):
     def _open_config(self):
         from .config_dialog import ConfigDialog
         dlg = ConfigDialog(self.cfg, self)
-        if dlg.exec_():
+        if dlg.exec():
             self._dir_edit.setText(self.cfg.base_dir)
             self._refresh_button_states()
 
@@ -213,15 +210,11 @@ class MainWindow(QMainWindow):
             self._add_row(p)
         self._table.resizeColumnsToContents()
 
-    def _item(self, text: str, bg: Optional[QColor] = None, bold: bool = False) -> QTableWidgetItem:
+    def _item(self, text: str, bg: Optional[QColor] = None) -> QTableWidgetItem:
         it = QTableWidgetItem(str(text))
-        it.setTextAlignment(Qt.AlignCenter)
+        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if bg:
             it.setBackground(bg)
-        if bold:
-            f = it.font()
-            f.setBold(True)
-            it.setFont(f)
         return it
 
     def _version_bg(self, actual: Optional[str], expected: Optional[str]) -> QColor:
@@ -250,37 +243,34 @@ class MainWindow(QMainWindow):
                 self._table.setItem(row, fv_col, self._item("N/A", C_MISSING))
                 self._table.setItem(row, pv_col, self._item("N/A", C_MISSING))
             else:
-                fv_bg = self._version_bg(info.file_version, p.expected_fv)
-                pv_bg = self._version_bg(info.product_version, p.expected_pv)
-                self._table.setItem(row, fv_col, self._item(info.file_version or "--", fv_bg))
-                self._table.setItem(row, pv_col, self._item(info.product_version or "--", pv_bg))
+                self._table.setItem(row, fv_col, self._item(
+                    info.file_version or "--", self._version_bg(info.file_version, p.expected_fv)
+                ))
+                self._table.setItem(row, pv_col, self._item(
+                    info.product_version or "--", self._version_bg(info.product_version, p.expected_pv)
+                ))
 
-        # Button: Fechamento Local
         btn_fl = QPushButton("Fechar Local")
         btn_fl.setEnabled(p.has_local_bat)
-        btn_fl.clicked.connect(lambda _checked, proj=p: self._do_fechamento(proj, "local"))
+        btn_fl.clicked.connect(lambda _c=False, proj=p: self._do_fechamento(proj, "local"))
         self._table.setCellWidget(row, COL_FECH_LOCAL, btn_fl)
 
-        # Button: Fechamento Cloud
         btn_fc = QPushButton("Fechar Cloud")
         btn_fc.setEnabled(p.has_cloud_bat)
-        btn_fc.clicked.connect(lambda _checked, proj=p: self._do_fechamento(proj, "cloud"))
+        btn_fc.clicked.connect(lambda _c=False, proj=p: self._do_fechamento(proj, "cloud"))
         self._table.setCellWidget(row, COL_FECH_CLOUD, btn_fc)
 
-        # Button: Copiar Local
         btn_cl = QPushButton("Copiar Local")
         btn_cl.setEnabled(bool(self.cfg.copy_local_dest))
-        btn_cl.clicked.connect(lambda _checked, proj=p: self._do_copy(proj, "local"))
+        btn_cl.clicked.connect(lambda _c=False, proj=p: self._do_copy(proj, "local"))
         self._table.setCellWidget(row, COL_COPY_LOCAL, btn_cl)
 
-        # Button: Copiar Cloud
         btn_cc = QPushButton("Copiar Cloud")
         btn_cc.setEnabled(bool(self.cfg.copy_cloud_dest))
-        btn_cc.clicked.connect(lambda _checked, proj=p: self._do_copy(proj, "cloud"))
+        btn_cc.clicked.connect(lambda _c=False, proj=p: self._do_copy(proj, "cloud"))
         self._table.setCellWidget(row, COL_COPY_CLOUD, btn_cc)
 
     def _refresh_button_states(self):
-        """Re-enable/disable copy buttons based on current config."""
         for row in range(self._table.rowCount()):
             w_cl = self._table.cellWidget(row, COL_COPY_LOCAL)
             w_cc = self._table.cellWidget(row, COL_COPY_CLOUD)
